@@ -248,8 +248,6 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
     <main>
       <section class="hero">
         <p class="eyebrow">SPLIT IT. SETTLE IT.</p>
-        <h1>きれいに割って、<br><em>すっきり帰ろう。</em></h1>
-        <p>立替をまとめて、誰が誰にいくら払うかを最短で。<br>データはこの端末から外へ出ません。</p>
       </section>
 
       <div class="workspace">
@@ -276,7 +274,7 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
               <div v-if="userCandidates.length" class="candidate-list">
                 <button v-for="u in userCandidates" :key="u.id" type="button" @click="addTraqUser(u)"><span
                     class="avatar">{{ u.displayName.slice(0, 1).toUpperCase() }}</span><span><strong>{{ u.displayName
-                      }}</strong><small>@{{ u.name }}</small></span><b>＋</b></button>
+                    }}</strong><small>@{{ u.name }}</small></span><b>＋</b></button>
               </div>
             </div>
             <p v-if="authError" class="error">{{ authError }}</p>
@@ -311,11 +309,13 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
                     :class="{ active: beneficiaries.includes(p.id) }" @click="toggleBeneficiary(p.id)"><span>✓</span>
                     @{{ p.name }}</button></div>
               </fieldset>
-              <div v-if="beneficiaries.length > 1" class="wide optional-actions"><button class="breakdown-btn" type="button" @click="showDiscounts = !showDiscounts">{{ showDiscounts ? '割引を閉じる' : '割引' }}</button></div>
+              <div v-if="beneficiaries.length > 1" class="wide optional-actions"><button class="breakdown-btn"
+                  type="button" @click="showDiscounts = !showDiscounts">{{ showDiscounts ? '割引を閉じる' : '割引' }}</button>
+              </div>
               <fieldset v-if="beneficiaries.length > 1 && showDiscounts" class="wide discount-field">
                 <legend>人ごとの割引 <small>割引分はほかの負担者に配分</small></legend>
                 <div class="discount-grid"><label v-for="id in beneficiaries" :key="id"><span>@{{ person(id)?.name
-                      }}</span>
+                }}</span>
                     <div class="yen-input"><input v-model.number="draftDiscounts[id]" type="number" min="0"
                         :max="amount ?? undefined" step="1" placeholder="0"><b>円</b></div>
                   </label></div>
@@ -335,26 +335,48 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
             </div>
             <div class="expense-list">
               <div v-for="e in expenses" :key="e.id" class="expense-entry">
-                <div class="expense-summary"><div><strong>{{ e.title }}</strong><small>@{{ person(e.payerId)?.name }} が立替 · {{
-                  e.participantIds.length }}人で負担<span v-if="Object.values(e.discounts ?? {}).some(Boolean)"> ·
-                      割引あり</span></small></div><b>{{ money(e.amount) }}</b>
-                  <button class="breakdown-btn" type="button" @click="openBreakdown(e)">{{ editingBreakdownId === e.id ? '閉じる' : '内訳' }}</button>
-                  <button class="icon-btn" aria-label="立替を削除" @click="expenses = expenses.filter(x => x.id !== e.id)">×</button></div>
+                <div class="expense-summary">
+                  <div><strong>{{ e.title }}</strong><small>@{{ person(e.payerId)?.name }} が立替 · {{
+                    e.participantIds.length }}人で負担<span v-if="Object.values(e.discounts ?? {}).some(Boolean)"> ·
+                        割引あり</span></small></div><b>{{ money(e.amount) }}</b>
+                  <button class="breakdown-btn" type="button" @click="openBreakdown(e)">{{ editingBreakdownId === e.id ?
+                    '閉じる' : '内訳' }}</button>
+                  <button class="icon-btn" aria-label="立替を削除"
+                    @click="expenses = expenses.filter(x => x.id !== e.id)">×</button>
+                </div>
                 <div v-if="(e.breakdowns ?? []).length" class="breakdown-list">
                   <div v-for="item in e.breakdowns" :key="item.id">
-                    <span><strong>{{ item.title }} <i v-if="item.taxRate" class="tax-label">税率{{ item.taxRate }}%</i></strong><small>{{ item.participantIds.map(id => `@${person(id)?.name}`).join('、') }}</small></span>
-                    <span class="breakdown-price"><small v-if="item.taxRate">税抜 {{ money(taxExcluded(item)) }}</small><b>{{ money(item.amount) }}</b></span>
-                    <button class="icon-btn" type="button" aria-label="内訳を削除" @click="removeBreakdown(e, item.id)">×</button>
+                    <span><strong>{{ item.title }} <i v-if="item.taxRate" class="tax-label">税率{{ item.taxRate
+                          }}%</i></strong><small>{{item.participantIds.map(id => `@${person(id)?.name}`).join('、')
+                        }}</small></span>
+                    <span class="breakdown-price"><small v-if="item.taxRate">税抜 {{ money(taxExcluded(item))
+                        }}</small><b>{{ money(item.amount) }}</b></span>
+                    <button class="icon-btn" type="button" aria-label="内訳を削除"
+                      @click="removeBreakdown(e, item.id)">×</button>
                   </div>
                   <p>元の配分に残る金額 <b>{{ money(breakdownRemaining(e)) }}</b></p>
                 </div>
                 <form v-if="editingBreakdownId === e.id" class="breakdown-form" @submit.prevent="addBreakdown(e)">
                   <div class="breakdown-fields">
                     <label><span>内訳名</span><input v-model="breakdownTitle" placeholder="例: お酒代"></label>
-                    <label><span>税抜金額（税込 {{ money(draftTaxIncluded) }}／残り {{ money(breakdownRemaining(e)) }}）</span><div class="yen-input"><input v-model.number="breakdownAmount" type="number" min="0" step="1" placeholder="0"><b>円</b></div></label>
+                    <label><span>税抜金額（税込 {{ money(draftTaxIncluded) }}／残り {{ money(breakdownRemaining(e)) }}）</span>
+                      <div class="yen-input"><input v-model.number="breakdownAmount" type="number" min="0" step="1"
+                          placeholder="0"><b>円</b></div>
+                    </label>
                   </div>
-                  <div class="tax-rate-field"><span>税率</span><div><button type="button" :class="{ active: breakdownTaxRate === null }" @click="breakdownTaxRate = null">なし</button><button type="button" :class="{ active: breakdownTaxRate === 8 }" @click="breakdownTaxRate = 8">8%</button><button type="button" :class="{ active: breakdownTaxRate === 10 }" @click="breakdownTaxRate = 10">10%</button></div></div>
-                  <fieldset><legend>負担する人</legend><div class="chips"><button v-for="p in participants" :key="p.id" type="button" :class="{ active: breakdownParticipants.includes(p.id) }" @click="toggleBreakdownParticipant(p.id)"><span>✓</span> @{{ p.name }}</button></div></fieldset>
+                  <div class="tax-rate-field"><span>税率</span>
+                    <div><button type="button" :class="{ active: breakdownTaxRate === null }"
+                        @click="breakdownTaxRate = null">なし</button><button type="button"
+                        :class="{ active: breakdownTaxRate === 8 }" @click="breakdownTaxRate = 8">8%</button><button
+                        type="button" :class="{ active: breakdownTaxRate === 10 }"
+                        @click="breakdownTaxRate = 10">10%</button></div>
+                  </div>
+                  <fieldset>
+                    <legend>負担する人</legend>
+                    <div class="chips"><button v-for="p in participants" :key="p.id" type="button"
+                        :class="{ active: breakdownParticipants.includes(p.id) }"
+                        @click="toggleBreakdownParticipant(p.id)"><span>✓</span> @{{ p.name }}</button></div>
+                  </fieldset>
                   <p v-if="breakdownError" class="error">{{ breakdownError }}</p>
                   <button class="secondary" type="submit">＋ 内訳を追加</button>
                 </form>
@@ -381,7 +403,7 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
               <div v-for="(s, i) in settlements" :key="`${s.from}-${s.to}`" class="settlement">
                 <span class="number">{{ String(i + 1).padStart(2, '0') }}</span>
                 <div class="flow"><strong>@{{ person(s.from)?.name }}</strong><span><i></i>送る →</span><strong>@{{
-                    person(s.to)?.name }}</strong></div>
+                  person(s.to)?.name }}</strong></div>
                 <b>{{ money(s.amount) }}</b>
               </div>
             </div>
