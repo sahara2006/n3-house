@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import TraqAvatar from './TraqAvatar.vue'
+import {
+  breakdownRemaining, calculateAccounts, parseAmount, taxExcluded, taxIncluded,
+  type Expense, type Participant, type Rounding, type TaxRate,
+} from './accounting'
+import { calculateSettlements } from './settlement'
 import { beginTraqLogin, fetchTraqUsers, finishTraqLogin, getAccessToken, hasTraqConfig, logoutTraq, type TraqUser } from './traq'
-
-type Participant = { id: string; name: string; displayName: string }
-type TaxRate = 1 | 8 | 10
-type Breakdown = { id: string; title: string; amount: number; netAmount?: number; participantIds: string[]; taxRate?: TaxRate }
-type Expense = { id: string; title: string; amount: number; payerId: string; participantIds: string[]; discounts?: Record<string, number>; breakdowns?: Breakdown[] }
-type Rounding = 'none' | 'ceil10' | 'floor10'
-type Settlement = { from: string; to: string; amount: number }
+import TraqAvatar from './TraqAvatar.vue'
 
 const participants = ref<Participant[]>([])
 const expenses = ref<Expense[]>([])
@@ -40,76 +38,16 @@ const errors = ref({ participant: '', expense: '' })
 
 const money = (n: number) => `${Math.abs(n).toLocaleString('ja-JP')}円`
 const person = (id: string) => participants.value.find(p => p.id === id)
-const roundedShare = (value: number) => rounding.value === 'ceil10' ? Math.ceil(value / 10) * 10 : rounding.value === 'floor10' ? Math.floor(value / 10) * 10 : value
-const taxIncluded = (net: number, rate: TaxRate | null) => net + (rate ? Math.floor(net * rate / 100) : 0)
 const draftTaxIncluded = computed(() => taxIncluded(breakdownAmount.value ?? 0, breakdownTaxRate.value))
+const accounts = computed(() => calculateAccounts(participants.value, expenses.value, rounding.value))
+const results = computed(() => accounts.value.results)
+const total = computed(() => accounts.value.total)
 
-function parseAmount(input: string): number | null {
-  const expression = input.normalize('NFKC').trim()
-  if (!/^\d+(?:\s*\+\s*\d+)*$/.test(expression)) return null
-  const sum = expression.split('+').reduce((total, term) => total + Number(term), 0)
-  return Number.isSafeInteger(sum) ? sum : null
-}
+const settlementPlan = computed(() => calculateSettlements(results.value))
+const settlements = computed(() => settlementPlan.value.transfers)
 
-function splitShares(amount: number, ids: string[], payerId: string, discounts: Record<string, number> = {}) {
-  if (!ids.length || amount <= 0) return {} as Record<string, number>
-  const share = Math.round(roundedShare(amount / ids.length))
-  const shares: Record<string, number> = Object.fromEntries(ids.map(id => [id, share]))
-  shares[payerId] = (shares[payerId] ?? 0) + amount - share * ids.length
-  if (ids.length > 1) for (const [targetId, rawDiscount] of Object.entries(discounts)) {
-    if (!ids.includes(targetId)) continue
-    const discount = Math.max(0, Math.min(Math.floor(rawDiscount), shares[targetId]))
-    if (!discount) continue
-    shares[targetId] -= discount
-    const others = ids.filter(id => id !== targetId).sort((a, b) => Number(b === payerId) - Number(a === payerId))
-    const each = Math.floor(discount / others.length)
-    let remainder = discount % others.length
-    for (const id of others) shares[id] += each + (remainder-- > 0 ? 1 : 0)
-  }
-  return shares
-}
-
-const breakdownTotal = (e: Expense) => (e.breakdowns ?? []).reduce((sum, item) => sum + item.amount, 0)
-const breakdownRemaining = (e: Expense) => e.amount - breakdownTotal(e)
-const taxExcluded = (item: Breakdown) => item.netAmount ?? (item.taxRate ? Math.ceil(item.amount * 100 / (100 + item.taxRate)) : item.amount)
-
-function expenseShares(e: Expense) {
-  const shares = splitShares(breakdownRemaining(e), e.participantIds, e.payerId, e.discounts)
-  for (const item of e.breakdowns ?? []) {
-    const itemShares = splitShares(item.amount, item.participantIds, e.payerId)
-    for (const [id, value] of Object.entries(itemShares)) shares[id] = (shares[id] ?? 0) + value
-  }
-  return shares
-}
-
-const results = computed(() => participants.value.map(p => {
-  let burden = 0
-  let paid = 0
-  for (const e of expenses.value) {
-    if (e.payerId === p.id) paid += e.amount
-    burden += expenseShares(e)[p.id] ?? 0
-  }
-  return { ...p, burden: Math.round(burden), paid, balance: Math.round(paid - burden) }
-}))
-
-const settlements = computed<Settlement[]>(() => {
-  const creditors = results.value.filter(r => r.balance > 0).map(r => ({ id: r.id, amount: r.balance })).sort((a, b) => b.amount - a.amount)
-  const debtors = results.value.filter(r => r.balance < 0).map(r => ({ id: r.id, amount: -r.balance })).sort((a, b) => b.amount - a.amount)
-  const output: Settlement[] = []
-  let i = 0, j = 0
-  while (i < debtors.length && j < creditors.length) {
-    const value = Math.min(debtors[i].amount, creditors[j].amount)
-    if (value > 0) output.push({ from: debtors[i].id, to: creditors[j].id, amount: value })
-    debtors[i].amount -= value; creditors[j].amount -= value
-    if (debtors[i].amount === 0) i++
-    if (creditors[j].amount === 0) j++
-  }
-  return output
-})
-
-const total = computed(() => expenses.value.reduce((sum, e) => sum + e.amount, 0))
 const numberWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
-  'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
+  'ten_itachika_tenzoku', 'clock11', 'clock12', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
 const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
 
 function numberStampName(n: number): string {
@@ -427,7 +365,7 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
                   :class="{ active: rounding === 'floor10' }" @click="rounding = 'floor10'">10円↓</button></div>
             </div>
             <div class="settle-title">
-              <h2>精算方法</h2><span>最小の送金回数</span>
+              <h2>精算方法</h2><span v-if="settlementPlan.isOptimal">最小の送金回数</span>
             </div>
             <div v-if="settlements.length" class="settlements">
               <div v-for="(s, i) in settlements" :key="`${s.from}-${s.to}`" class="settlement">
