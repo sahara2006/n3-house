@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import TraqAvatar from './TraqAvatar.vue'
 import { beginTraqLogin, fetchTraqUsers, finishTraqLogin, getAccessToken, hasTraqConfig, logoutTraq, type TraqUser } from './traq'
 
 type Participant = { id: string; name: string; displayName: string }
-type TaxRate = 8 | 10
+type TaxRate = 1 | 8 | 10
 type Breakdown = { id: string; title: string; amount: number; netAmount?: number; participantIds: string[]; taxRate?: TaxRate }
 type Expense = { id: string; title: string; amount: number; payerId: string; participantIds: string[]; discounts?: Record<string, number>; breakdowns?: Breakdown[] }
 type Rounding = 'none' | 'ceil10' | 'floor10'
@@ -15,16 +16,18 @@ const rounding = ref<Rounding>('none')
 const newName = ref('')
 const newDisplayName = ref('')
 const title = ref('')
-const amount = ref<number | null>(null)
+const amountInput = ref('')
+const amount = computed(() => parseAmount(amountInput.value))
 const payerId = ref('')
 const beneficiaries = ref<string[]>([])
-const draftDiscounts = ref<Record<string, number>>({})
+const draftDiscounts = ref<Record<string, string>>({})
 const showDiscounts = ref(false)
 const copied = ref(false)
 const confirmingExpenseClear = ref(false)
 const editingBreakdownId = ref<string | null>(null)
 const breakdownTitle = ref('')
-const breakdownAmount = ref<number | null>(null)
+const breakdownAmountInput = ref('')
+const breakdownAmount = computed(() => parseAmount(breakdownAmountInput.value))
 const breakdownParticipants = ref<string[]>([])
 const breakdownTaxRate = ref<TaxRate | null>(null)
 const breakdownError = ref('')
@@ -39,7 +42,14 @@ const money = (n: number) => `${Math.abs(n).toLocaleString('ja-JP')}円`
 const person = (id: string) => participants.value.find(p => p.id === id)
 const roundedShare = (value: number) => rounding.value === 'ceil10' ? Math.ceil(value / 10) * 10 : rounding.value === 'floor10' ? Math.floor(value / 10) * 10 : value
 const taxIncluded = (net: number, rate: TaxRate | null) => net + (rate ? Math.floor(net * rate / 100) : 0)
-const draftTaxIncluded = computed(() => taxIncluded(Number.isInteger(breakdownAmount.value) ? breakdownAmount.value! : 0, breakdownTaxRate.value))
+const draftTaxIncluded = computed(() => taxIncluded(breakdownAmount.value ?? 0, breakdownTaxRate.value))
+
+function parseAmount(input: string): number | null {
+  const expression = input.normalize('NFKC').trim()
+  if (!/^\d+(?:\s*\+\s*\d+)*$/.test(expression)) return null
+  const sum = expression.split('+').reduce((total, term) => total + Number(term), 0)
+  return Number.isSafeInteger(sum) ? sum : null
+}
 
 function splitShares(amount: number, ids: string[], payerId: string, discounts: Record<string, number> = {}) {
   if (!ids.length || amount <= 0) return {} as Record<string, number>
@@ -98,7 +108,21 @@ const settlements = computed<Settlement[]>(() => {
 })
 
 const total = computed(() => expenses.value.reduce((sum, e) => sum + e.amount, 0))
-const message = computed(() => settlements.value.map((s, i) => `${[':one:', ':two:', ':three:', ':four:', ':five:'][i] ?? `:${i + 1}:`} @${person(s.from)?.name} → @${person(s.to)?.name} ${money(s.amount)}`).join('\n'))
+const numberWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+  'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
+const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
+
+function numberStampName(n: number): string {
+  if (n < 20) return numberWords[n]
+  if (n < 100) return tens[Math.floor(n / 10)] + (n % 10 ? numberWords[n % 10] : '')
+  const unit = n >= 1000 ? 1000 : 100
+  const prefix = numberStampName(Math.floor(n / unit)) + (unit === 1000 ? 'thousand' : 'hundred')
+  return prefix + (n % unit ? numberStampName(n % unit) : '')
+}
+
+const message = computed(() => settlements.value.map((s, i) =>
+  `:${numberStampName(i + 1)}: @${person(s.from)?.name} → @${person(s.to)?.name} ${money(s.amount)}`
+).join('\n'))
 const userCandidates = computed(() => {
   const q = userQuery.value.trim().replace(/^@/, '').toLowerCase()
   if (!q) return []
@@ -149,7 +173,7 @@ function openBreakdown(e: Expense) {
   if (editingBreakdownId.value === e.id) return closeBreakdown()
   editingBreakdownId.value = e.id
   breakdownTitle.value = ''
-  breakdownAmount.value = null
+  breakdownAmountInput.value = ''
   breakdownParticipants.value = [...e.participantIds]
   breakdownTaxRate.value = null
   breakdownError.value = ''
@@ -169,13 +193,14 @@ function toggleBreakdownParticipant(id: string) {
 function addBreakdown(e: Expense) {
   const remaining = breakdownRemaining(e)
   if (!breakdownTitle.value.trim()) return breakdownError.value = '内訳名を入力してください'
-  if (!Number.isInteger(breakdownAmount.value) || (breakdownAmount.value ?? -1) < 0) return breakdownError.value = '税抜金額は0円以上の整数で入力してください'
-  const grossAmount = taxIncluded(breakdownAmount.value!, breakdownTaxRate.value)
+  const netAmount = breakdownAmount.value
+  if (netAmount === null) return breakdownError.value = '税抜金額は0円以上の整数か足し算で入力してください'
+  const grossAmount = taxIncluded(netAmount, breakdownTaxRate.value)
   if (grossAmount > remaining) return breakdownError.value = `税込金額${money(grossAmount)}が残額${money(remaining)}を超えています`
   if (!breakdownParticipants.value.length) return breakdownError.value = '負担者を1人以上選んでください'
-  e.breakdowns = [...(e.breakdowns ?? []), { id: crypto.randomUUID(), title: breakdownTitle.value.trim(), amount: grossAmount, netAmount: breakdownAmount.value!, participantIds: [...breakdownParticipants.value], ...(breakdownTaxRate.value ? { taxRate: breakdownTaxRate.value } : {}) }]
+  e.breakdowns = [...(e.breakdowns ?? []), { id: crypto.randomUUID(), title: breakdownTitle.value.trim(), amount: grossAmount, netAmount, participantIds: [...breakdownParticipants.value], ...(breakdownTaxRate.value ? { taxRate: breakdownTaxRate.value } : {}) }]
   breakdownTitle.value = ''
-  breakdownAmount.value = null
+  breakdownAmountInput.value = ''
   breakdownError.value = ''
 }
 
@@ -192,11 +217,18 @@ function toggleBeneficiary(id: string) {
 
 function addExpense() {
   if (!title.value.trim()) return errors.value.expense = '支払名を入力してください'
-  if (!Number.isInteger(amount.value) || (amount.value ?? 0) < 1) return errors.value.expense = '1円以上の整数を入力してください'
+  const totalAmount = amount.value
+  if (totalAmount === null || totalAmount < 1) return errors.value.expense = '金額は1円以上の整数か足し算で入力してください'
   if (!payerId.value || beneficiaries.value.length === 0) return errors.value.expense = '立替者と負担者を選んでください'
-  const discounts = Object.fromEntries(Object.entries(draftDiscounts.value).filter(([id, value]) => beneficiaries.value.includes(id) && value > 0).map(([id, value]) => [id, Math.floor(value)]))
-  expenses.value.push({ id: crypto.randomUUID(), title: title.value.trim(), amount: amount.value!, payerId: payerId.value, participantIds: [...beneficiaries.value], discounts })
-  title.value = ''; amount.value = null; draftDiscounts.value = {}; showDiscounts.value = false; errors.value.expense = ''
+  const discounts: Record<string, number> = {}
+  for (const [id, input] of Object.entries(draftDiscounts.value)) {
+    if (!beneficiaries.value.includes(id) || !input.trim()) continue
+    const discount = parseAmount(input)
+    if (discount === null || discount > totalAmount) return errors.value.expense = '割引は0円以上、支払金額以下の整数か足し算で入力してください'
+    if (discount > 0) discounts[id] = discount
+  }
+  expenses.value.push({ id: crypto.randomUUID(), title: title.value.trim(), amount: totalAmount, payerId: payerId.value, participantIds: [...beneficiaries.value], discounts })
+  title.value = ''; amountInput.value = ''; draftDiscounts.value = {}; showDiscounts.value = false; errors.value.expense = ''
 }
 
 async function copyMessage() {
@@ -261,7 +293,7 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
             </div>
             <div v-if="participants.length" class="people">
               <div v-for="p in participants" :key="p.id" class="person-row">
-                <span class="avatar">{{ p.displayName.slice(0, 1).toUpperCase() }}</span>
+                <TraqAvatar :user="p" />
                 <div><strong>{{ p.displayName }}</strong><small>@{{ p.name }}</small></div>
                 <button class="icon-btn" :disabled="participants.length === 1" :aria-label="`${p.name}を削除`"
                   @click="removeParticipant(p.id)">×</button>
@@ -272,8 +304,8 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
               <label><span>traQユーザーから検索</span><input v-model="userQuery" placeholder="traP ID または表示名"
                   autocomplete="off"></label>
               <div v-if="userCandidates.length" class="candidate-list">
-                <button v-for="u in userCandidates" :key="u.id" type="button" @click="addTraqUser(u)"><span
-                    class="avatar">{{ u.displayName.slice(0, 1).toUpperCase() }}</span><span><strong>{{ u.displayName
+                <button v-for="u in userCandidates" :key="u.id" type="button" @click="addTraqUser(u)">
+                  <TraqAvatar :user="u" /><span><strong>{{ u.displayName
                     }}</strong><small>@{{ u.name }}</small></span><b>＋</b></button>
               </div>
             </div>
@@ -296,8 +328,7 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
             <form class="expense-form" @submit.prevent="addExpense">
               <label class="wide"><span>支払名</span><input v-model="title" placeholder="例: 東急ストア"></label>
               <label><span>金額</span>
-                <div class="yen-input"><input v-model.number="amount" type="number" min="1" step="1"
-                    placeholder="0"><b>円</b></div>
+                <div class="yen-input"><input v-model="amountInput" inputmode="text" placeholder="例: 100"><b>円</b></div>
               </label>
               <label><span>立替者</span><select v-model="payerId" :disabled="!participants.length">
                   <option v-if="!participants.length" value="">参加者を先に追加</option>
@@ -316,8 +347,7 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
                 <legend>人ごとの割引 <small>割引分はほかの負担者に配分</small></legend>
                 <div class="discount-grid"><label v-for="id in beneficiaries" :key="id"><span>@{{ person(id)?.name
                 }}</span>
-                    <div class="yen-input"><input v-model.number="draftDiscounts[id]" type="number" min="0"
-                        :max="amount ?? undefined" step="1" placeholder="0"><b>円</b></div>
+                    <div class="yen-input"><input v-model="draftDiscounts[id]" inputmode="text" placeholder="0"><b>円</b></div>
                   </label></div>
               </fieldset>
               <button class="primary wide" type="submit">立替を追加する <span>→</span></button>
@@ -360,13 +390,13 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
                   <div class="breakdown-fields">
                     <label><span>内訳名</span><input v-model="breakdownTitle" placeholder="例: お酒代"></label>
                     <label><span>税抜金額（税込 {{ money(draftTaxIncluded) }}／残り {{ money(breakdownRemaining(e)) }}）</span>
-                      <div class="yen-input"><input v-model.number="breakdownAmount" type="number" min="0" step="1"
-                          placeholder="0"><b>円</b></div>
+                      <div class="yen-input"><input v-model="breakdownAmountInput" inputmode="text" placeholder="0"><b>円</b></div>
                     </label>
                   </div>
                   <div class="tax-rate-field"><span>税率</span>
                     <div><button type="button" :class="{ active: breakdownTaxRate === null }"
                         @click="breakdownTaxRate = null">なし</button><button type="button"
+                        :class="{ active: breakdownTaxRate === 1 }" @click="breakdownTaxRate = 1">1%</button><button type="button"
                         :class="{ active: breakdownTaxRate === 8 }" @click="breakdownTaxRate = 8">8%</button><button
                         type="button" :class="{ active: breakdownTaxRate === 10 }"
                         @click="breakdownTaxRate = 10">10%</button></div>
@@ -410,7 +440,7 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
             <div v-else class="empty">精算はありません</div>
             <button class="copy" :disabled="!settlements.length" @click="copyMessage">{{ copied ? 'コピーしました ✓' :
               'traQ用メッセージをコピー' }}</button>
-            <p class="privacy">● データはブラウザ内だけに保存されます</p>
+            <p class="privacy">● 会計データはブラウザ内だけに保存されます</p>
           </section>
 
           <section class="balances">
@@ -418,7 +448,7 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
               <h2>メンバー別</h2><span>負担 / 立替 / 収支</span>
             </div>
             <div v-for="r in results" :key="r.id" class="balance-row">
-              <span class="avatar small">{{ r.displayName.slice(0, 1).toUpperCase() }}</span>
+              <TraqAvatar :user="r" class="small" />
               <div><strong>@{{ r.name }}</strong><small>{{ money(r.burden) }} / {{ money(r.paid) }}</small></div>
               <b :class="r.balance > 0 ? 'positive' : r.balance < 0 ? 'negative' : ''">{{ r.balance > 0 ? '+' :
                 r.balance < 0 ? '−' : '' }}{{ money(r.balance) }}</b>
@@ -428,7 +458,7 @@ watch([participants, expenses, rounding], () => localStorage.setItem('wari-data'
       </div>
     </main>
     <footer><span>Wari</span>
-      <p>割り勘を、もっと気持ちよく。</p><small>LOCAL FIRST · NO DATA SENT</small>
+      <p>割り勘を、もっと気持ちよく。</p><small>LOCAL FIRST</small>
     </footer>
   </div>
 </template>

@@ -20,6 +20,7 @@ async function sha256(value: string) {
 }
 
 export function hasTraqConfig() { return Boolean(CLIENT_ID) }
+export function iconUrl(name: string) { return `${API}/public/icon/${encodeURIComponent(name)}` }
 export function getAccessToken() { return sessionStorage.getItem('traq_access_token') }
 
 export async function beginTraqLogin() {
